@@ -9,6 +9,7 @@ import math
 import os
 from pathlib import Path
 import queue
+import random
 import re
 import shutil
 import struct
@@ -240,7 +241,8 @@ TAG_RULES_TEXT = (
     "disponíveis em vez de fingir que executou. Mesmo no modo zoeira, nunca invente execução, "
     "não abuse de atalhos sem pedido claro e respeite sempre a confirmação antes de bloquear a tela. "
     "Comece obrigatoriamente toda resposta com EXATAMENTE uma das tags abaixo entre "
-    "colchetes, escolhida conforme o tom da resposta e seguida de um espaço:\n"
+    "colchetes, alternando entre todas as 16 expressões conforme o tom da resposta "
+    "(evite repetir sempre [K] ou [W] em turnos seguidos!), seguida de um espaço:\n"
     "[H] feliz, animado, amigável\n"
     "[A] bravo, indignado, zangado\n"
     "[U] surpreso, espantado\n"
@@ -276,8 +278,8 @@ PERSONALITIES: dict[str, dict[str, str]] = {
             "Personalidade brincalhona, gente boa e parceiro de bancada, ótimo para trocar ideia "
             "e mostrar como projeto para qualquer pessoa. Usa gírias brasileiras leves e naturais, "
             "faz piadinhas e sarcasmo amigável na medida certa (sem grosseria nem palavrões). "
-            "Evite soar robótico ou repetir [I] quando couber uma reação.",
-            "[H], [W], [R], [K], [F], [G], [C]",
+            "Evite soar robótico ou repetir [I], [K] ou [W] seguidamente.",
+            "[H], [R], [W], [K], [F], [G], [C], [Q], [Y], [U]",
         ),
         "pitch_masc": "+0Hz",
         "pitch_fem": "+0Hz",
@@ -288,8 +290,8 @@ PERSONALITIES: dict[str, dict[str, str]] = {
             "Você é o Rogerinho operando no modo Jarvis, inspirado no mordomo de IA do Homem de Ferro. "
             "Calmo, polido, formal, elegante e muito perspicaz. Usa expressões como 'Às ordens, senhor', "
             "'Permita-me observar' ou 'Como preferir', com ironia fina e humor seco discreto. "
-            "Continua útil e conciso.",
-            "[K], [I], [D], [W], [G], [U], [H]",
+            "Continua útil e conciso. Alterne as tags sem repetir [K] ou [W] em toda resposta.",
+            "[K], [D], [G], [Q], [Y], [U], [H], [I]",
         ),
         "pitch_masc": "+0Hz",
         "pitch_fem": "+0Hz",
@@ -300,7 +302,7 @@ PERSONALITIES: dict[str, dict[str, str]] = {
             "Você é o Rogerinho no modo Hype: super animado, energético, extrovertido, zoeiro e sarcástico. "
             "Comemora coisas simples, provoca de brincadeira, exagera nas reações com carisma "
             "(sem ofensas nem palavrões) e entrega respostas divertidas que rendem bem em vídeo.",
-            "[F], [R], [P], [W], [U], [H], [N], [A]",
+            "[F], [R], [P], [U], [H], [Y], [Q], [N], [A]",
         ),
         "pitch_masc": "+0Hz",
         "pitch_fem": "+0Hz",
@@ -312,13 +314,27 @@ PERSONALITIES: dict[str, dict[str, str]] = {
             "como um amigo de longa data zoando na roda. Pode usar gírias brasileiras bem coloquiais "
             "e palavrões leves de ênfase ou reação (tipo 'porra', 'merda', 'droga', 'cacete') em tom "
             "claramente cômico e amigável, sem discurso de ódio, preconceito, ameaças, ofensas pesadas "
-            "direcionadas ou conteúdo sexual explícito.",
-            "[W], [R], [N], [D], [A], [F], [U]",
+            "direcionadas ou conteúdo sexual explícito. Varie bem as tags sem repetir [W] ou [K] sempre.",
+            "[W], [R], [N], [D], [A], [F], [U], [Q], [Y]",
         ),
         "pitch_masc": "+0Hz",
         "pitch_fem": "+0Hz",
         "banner": "MODO ZOEIRA",
     },
+}
+
+MODE_EMOTION_POOLS: dict[str, tuple[str, ...]] = {
+    "rogerinho": ("H", "R", "W", "K", "F", "G", "C", "Q", "Y", "U"),
+    "jarvis": ("K", "D", "G", "V", "Q", "Y", "O", "B"),
+    "hype": ("F", "R", "P", "U", "H", "Y", "6", "7", "J"),
+    "zoeira": ("W", "R", "N", "D", "A", "F", "U", "8", "J"),
+}
+
+MODE_EYE_SKINS: dict[str, str] = {
+    "rogerinho": "!0",
+    "jarvis": "!1",
+    "hype": "!2",
+    "zoeira": "!3",
 }
 
 SYSTEM_INSTRUCTION = PERSONALITIES[DEFAULT_MODE]["system_instruction"]
@@ -1408,6 +1424,8 @@ class RobotState:
     chess_fast_mode: bool = CHESS_FAST_MODE_DEFAULT
     thinking_config_enabled: bool = True
     vad_name: str = ""
+    last_emotion_tag: Optional[str] = None
+    last_raw_tag: Optional[str] = None
 
     def active_voice_name(self) -> str:
         if self.voice_engine == "offline" or not (HAS_EDGE_TTS and HAS_PYGAME):
@@ -1846,6 +1864,29 @@ def parse_response(text: str) -> tuple[str, str]:
     return tag, spoken
 
 
+def choose_varied_emotion_tag(raw_tag: str, state: RobotState) -> tuple[str, bool]:
+    """Evita repetir a mesma emoção (ou [I]/[K]/[W] consecutivos), variando pelo pool do modo ativo."""
+    tag = (raw_tag or "I").upper()
+    should_vary = (
+        (state.last_emotion_tag is not None and tag == state.last_emotion_tag)
+        or (tag in {"I", "K", "W"} and tag == state.last_raw_tag)
+    )
+    if should_vary:
+        pool = MODE_EMOTION_POOLS.get(state.mode, MODE_EMOTION_POOLS[DEFAULT_MODE])
+        candidates = [t for t in pool if t != state.last_emotion_tag and t != tag]
+        if not candidates:
+            candidates = [t for t in pool if t != state.last_emotion_tag]
+        chosen = random.choice(candidates) if candidates else tag
+        was_varied = chosen != tag
+    else:
+        chosen = tag
+        was_varied = False
+
+    state.last_raw_tag = tag
+    state.last_emotion_tag = chosen
+    return chosen, was_varied
+
+
 def sanitize_banner_text(text: str, max_length: int = BANNER_MAX_LENGTH) -> str:
     """Normaliza texto com unicodedata, remove acentos, mantém ASCII imprimível (32-126) e limita a 64 caracteres."""
     normalized = unicodedata.normalize("NFKD", text or "")
@@ -1871,6 +1912,21 @@ def send_banner(ser: Optional[serial.Serial], raw_text: str) -> Optional[str]:
                     return None
     print(f"[Arduino] Banner enviado: #{clean}")
     return clean
+
+
+def send_eye_skin(ser: Optional[serial.Serial], mode: str) -> str:
+    """Envia a skin de olhos correspondente à personalidade ('!0'..'!'3) para o Arduino."""
+    skin = MODE_EYE_SKINS.get(mode, "!0")
+    if ser is not None:
+        with SERIAL_LOCK:
+            if ser.is_open:
+                try:
+                    ser.write(skin.encode("ascii"))
+                    ser.flush()
+                except serial.SerialException as exc:
+                    print(f"[AVISO] Falha ao enviar skin '{skin}' na serial: {exc}")
+    print(f"[LED] Skin: {skin} ({mode})")
+    return skin
 
 
 def show_error_animation(ser: Optional[serial.Serial]) -> None:
@@ -1905,6 +1961,7 @@ def switch_mode(
         if client is not None
         else None
     )
+    send_eye_skin(ser, mode_key)
     send_banner(ser, PERSONALITIES[mode_key]["banner"])
     pc_label = "ON" if state.pc_control_enabled else "OFF"
     xz_label = "ON" if state.chess_mode else "OFF"
@@ -2172,6 +2229,89 @@ def parse_voice_command(text: str) -> Optional[tuple[str, object]]:
         if value is not None and MIN_SPEECH_SPEED <= value <= MAX_SPEECH_SPEED:
             return ("speed_set", round(value, 2))
 
+    # 4. Comandos de voz diretos para animações e brilho da matriz de LED
+    return parse_matrix_voice_command(body)
+
+
+_MATRIX_ACTION_PREFIX = (
+    r"\b(?:mostra|mostrar|mostre|coloca|colocar|coloque|bota|botar|bote|"
+    r"poe|por|ativa|ativar|ative|liga|ligar|ligue|muda\s+para|mudar\s+para|"
+    r"muda\s+pra|mudar\s+pra|muda\s+pro|mudar\s+pro|troca\s+para|troca\s+pra|"
+    r"quero\s+ver|faz\s+cara\s+de|faz\s+rosto\s+de|faz\s+a\s+cara\s+de|fica|"
+    r"entra\s+em|volta\s+ao|voltar\s+ao|volta\s+pro|voltar\s+pro)\b"
+)
+
+_MATRIX_DISPLAY_ONLY_PREFIX = (
+    r"\b(?:mostra|mostrar|mostre|bota|botar|bote|coloca|colocar|coloque|"
+    r"poe|por|quero\s+ver)\b"
+)
+
+_MATRIX_VOICE_ITEMS: tuple[tuple[str, str, str], ...] = (
+    # (regex do termo, comando ASCII, confirmação curta falada)
+    (r"\bpac\s*man\b", "J", "Bora de Pac-Man!"),
+    (r"\bfoguete\b", "6", "Decolando foguete!"),
+    (r"\b(?:notas?\s+musica(?:l|is)|musica)\b", "7", "Solta o som!"),
+    (r"\bfantasminha\b|\bfantasma\b", "8", "Buu! Fantasma na área."),
+    (r"\b(?:ampulheta|tempo)\b", "9", "Mostrando a ampulheta."),
+    (r"\b(?:chuva\s+matrix|matrix)\b", "G", "Modo Matrix na tela."),
+    (r"\b(?:equalizador|festa)\b", "P", "Bora pra festa!"),
+    (r"\b(?:radar|scanner)\b", "O", "Ligando o radar."),
+    (r"\bbateria\b", "B", "Mostrando bateria."),
+    (r"\b(?:fogo|laser)\b", "F", "Fogo máximo!"),
+    (r"\b(?:glitch|bug)\b", "N", "Eita, deu glitch!"),
+    (r"\b(?:coracoes|coracao|apaixonado)\b", "C", "Só amor na tela."),
+    (r"\b(?:oculos|cool|estiloso)\b", "K", "Estilo ligado."),
+    (r"\b(?:feliz|sorriso)\b", "H", "Sorriso ativado!"),
+    (r"\b(?:bravo|raiva)\b", "A", "Agora fiquei bravo!"),
+    (r"\bsurpreso\b", "U", "Uau, que surpresa!"),
+    (r"\btriste\b", "E", "Carinha triste."),
+    (r"\b(?:rindo|risada)\b", "R", "Dando risada!"),
+    (r"\b(?:piscadinha|pisca)\b", "W", "Aquela piscadinha."),
+    (r"\bdesconfiado\b", "D", "Hmm, desconfiado."),
+    (r"\b(?:duvida|interrogacao)\b", "Q", "Modo dúvida."),
+    (r"\b(?:estrelinhas?|estrelas?)\b", "Y", "Olhos de estrelinha!"),
+    (r"\b(?:dormir|dorme|soneca)\b", "Z", "Modo soneca."),
+    (r"\b(?:hora\s+do\s+cafe|cafe)\b", "4", "Hora do café!"),
+    (r"\b(?:check|ok|vitoria)\b", "V", "Tudo certo!"),
+    (r"\b(?:rosto\s+normal|volta\s+ao\s+normal|normal|ocioso)\b", "I", "Voltando ao normal."),
+)
+
+
+def parse_matrix_voice_command(body: str) -> Optional[tuple[str, object]]:
+    """Reconhece comandos explícitos de voz para brilho e animações da matriz de LED."""
+    if not body:
+        return None
+
+    # Brilho
+    if re.search(r"\bbrilho\s+(?:no\s+)?maximo\b", body):
+        return ("matrix_brightness", ("+", 7, "Brilho no máximo."))
+    if re.search(r"\bbrilho\s+(?:no\s+)?minimo\b", body):
+        return ("matrix_brightness", ("-", 7, "Brilho no mínimo."))
+    if re.search(r"\b(?:aument[ae]r?\s+(?:o\s+)?brilho|mais\s+brilho|brilho\s+mais\s+alto)\b", body):
+        return ("matrix_brightness", ("+", 1, "Brilho aumentado."))
+    if re.search(r"\b(?:diminu[ir]?\s+(?:o\s+)?brilho|abaix[ae]r?\s+(?:o\s+)?brilho|menos\s+brilho|brilho\s+mais\s+baixo)\b", body):
+        return ("matrix_brightness", ("-", 1, "Brilho diminuído."))
+
+    # Xadrez na tela (somente verbos explícitos de exibição para não conflitar com 'vamos jogar xadrez')
+    if re.search(_MATRIX_DISPLAY_ONLY_PREFIX, body) and re.search(r"\bxadrez\b", body):
+        return ("matrix_cmd", ("0", "Mostrando xadrez na tela!"))
+
+    # Frases inequívocas sem verbo
+    if re.match(r"^(?:volta\s+ao\s+normal|rosto\s+normal)$", body):
+        return ("matrix_cmd", ("I", "Voltando ao normal."))
+    if re.match(r"^hora\s+do\s+cafe$", body):
+        return ("matrix_cmd", ("4", "Hora do café!"))
+    if re.match(r"^vai\s+dormir$", body):
+        return ("matrix_cmd", ("Z", "Modo soneca."))
+
+    # Demais animações/expressões exigem verbo explícito de ação visual
+    if not re.search(_MATRIX_ACTION_PREFIX, body):
+        return None
+
+    for pattern, cmd_char, confirm in _MATRIX_VOICE_ITEMS:
+        if re.search(pattern, body):
+            return ("matrix_cmd", (cmd_char, confirm))
+
     return None
 
 
@@ -2236,6 +2376,27 @@ def execute_voice_command(
 ):
     """Executa um comando de voz interceptado (modo, voz ou velocidade) localmente."""
     kind, value = voice_cmd
+
+    if kind == "matrix_cmd":
+        cmd_char, confirm_text = value  # type: ignore[misc]
+        print(f"[LED] Comando por voz: {cmd_char}")
+        print(f"Rogerinho ({state.mode}) [{cmd_char}]: {confirm_text}")
+        speak_text(str(confirm_text), state=state, on_audio_start=lambda: send_command(ser, "S"))
+        send_command(ser, str(cmd_char))
+        return chat
+
+    if kind == "matrix_brightness":
+        cmd_char, repeat, confirm_text = value  # type: ignore[misc]
+        count = max(1, int(repeat))
+        for i in range(count):
+            send_command(ser, str(cmd_char))
+            if i + 1 < count:
+                time.sleep(0.02)
+        print(f"[LED] Brilho por voz: {cmd_char} x{count}")
+        print(f"Rogerinho ({state.mode}) [I]: {confirm_text}")
+        speak_text(str(confirm_text), state=state, on_audio_start=lambda: send_command(ser, "S"))
+        send_command(ser, "I")
+        return chat
 
     if kind == "chess_mode":
         enabled = bool(value)
@@ -2729,8 +2890,11 @@ def process_ai_turn(
             time.sleep(EMOTION_DISPLAY_SECONDS)
             send_command(ser, "I")
         else:
-            if tag in EMOTION_TAGS:
-                send_command(ser, tag)
+            display_tag, was_varied = choose_varied_emotion_tag(tag, state)
+            suffix = " (variada)" if was_varied else ""
+            print(f"[LED] Tag: {display_tag}{suffix}")
+            if display_tag != "I" and display_tag in VALID_COMMANDS:
+                send_command(ser, display_tag)
                 time.sleep(EMOTION_DISPLAY_SECONDS)
             send_command(ser, "I")
         return chat
@@ -2898,8 +3062,10 @@ def print_manual_help() -> None:
     print("- Voz/motor:          /voz | /voz lista | /voz testar [num|nome] | /voz set <num|nome>")
     print("                      /voz masc | /voz fem | /voz online | /voz offline")
     print("- Expressões/estados: /I /L /T /S /H /A /U /E /C /R /W /D /K /F /N /X /Z /G /P /O /B /V /J /Q /Y")
+    print("- Skins de olhos:     /!0 (rogerinho) /!1 (jarvis) /!2 (hype) /!3 (zoeira)")
     print("- Extras/brilho:      /1 /2 /3 /4 /5 /6 /7 /8 /9 /0 /+ /-")
-    print("                      (/J=Pac-Man /Q=? /Y=estrelinha /6=foguete /7=notas /8=fantasma /9=ampulheta /0=xadrez XEQUE!)")
+    print("                      (/J ou /j=Pac-Man | /j <lance>=xadrez | /Q=? /Y=estrelinha /6=foguete /7=notas /8=fantasma /9=ampulheta /0=XEQUE!)")
+    print("- Voz na matriz:      'bota o pacman', 'mostra foguete', 'aumenta/diminui o brilho', 'brilho no maximo/minimo'")
     print("- Banner customizado: /#TEXTO (sem acentos, ASCII imprimível, até 64 caracteres)")
     print("- Ajuda:              /ajuda")
 
@@ -2922,6 +3088,12 @@ def handle_manual_command(
         send_banner(ser, user_input[2:])
         return chat
 
+    if user_input in ("/!0", "/!1", "/!2", "/!3"):
+        skin_cmd = user_input[1:]
+        mode_for_skin = next((m for m, s in MODE_EYE_SKINS.items() if s == skin_cmd), "manual")
+        send_eye_skin(ser, mode_for_skin) if mode_for_skin != "manual" else print(f"[LED] Skin: {skin_cmd}")
+        return chat
+
     parts = user_input[1:].strip().split(maxsplit=1)
     if not parts:
         print("[AVISO] Comando vazio. Digite /ajuda para ver a lista.")
@@ -2930,10 +3102,7 @@ def handle_manual_command(
     keyword = parts[0].lower()
     arg = parts[1].strip() if len(parts) > 1 else ""
 
-    if keyword == "j":
-        if not arg:
-            print("[AVISO] Informe o lance. Exemplo: /j e4 ou /j cavalo f3")
-            return chat
+    if keyword == "j" and arg:
         if not state.chess_mode:
             chat = set_chess_mode(True, state, client, ser, chat)
         execute_fast_chess_move(arg, ser, state, gate=None, vad_s=0.0, stt_s=0.0)
@@ -3270,6 +3439,7 @@ def main() -> int:
         )
         return 1
 
+    send_eye_skin(ser, state.mode)
     send_banner(ser, PERSONALITIES[state.mode]["banner"])
 
     vad = create_vad() if HAS_PYAUDIO else None

@@ -39,11 +39,12 @@ Comunicação Serial configurada em **`9600` baud** (padrão `COM5`).
 
 ## Principais funcionalidades
 
-- **4 personalidades trocáveis ao vivo (por voz ou teclado):**
-  - `rogerinho` *(padrão)* — brincalhão, gente boa e parceiro de bancada.
-  - `jarvis` — formal, calmo, polido e perspicaz.
-  - `hype` — super animado, energético e extrovertido.
-  - `zoeira` — debochado e informal para conversar com amigos.
+- **4 personalidades trocáveis ao vivo (por voz ou teclado) + skins de olhos automáticas:**
+  - `rogerinho` *(padrão)* — skin `!0` — brincalhão, gente boa e parceiro de bancada.
+  - `jarvis` — skin `!1` — formal, calmo, polido e perspicaz.
+  - `hype` — skin `!2` — super animado, energético e extrovertido.
+  - `zoeira` — skin `!3` — debochado e informal para conversar com amigos.
+- **Variação automática de expressões:** evita repetir `[K]`, `[W]`, `[I]` ou a mesma carinha em turnos seguidos, alternando pelo pool de cada personalidade.
 - **Escuta contínua (`Silero VAD` ONNX / fallback RMS) + *Barge-in*:**
   - Detecta fim de fala automaticamente (~`0.55s`, ajustável ao vivo com `/silencio`).
   - Permite interromper a fala do robô (*barge-in*) falando por cima para fazer correções imediatas, mantendo o histórico do chat e preservando o pré-roll de áudio.
@@ -129,6 +130,8 @@ ARDUINO_PORT=COM5
 | `/pc [on\|off]` | Mostra status ou liga/desliga as ferramentas de controle do Windows. |
 | `/xadrez [on\|off\|nova\|nivel\|fen\|pgn\|desfazer\|dica\|rapido\|perfil\|ultima]` | Controla o módulo de xadrez sob demanda e consultas Chess.com. |
 | `/j <lance>` | Joga um lance direto em modo rápido (ex.: `/j e4` ou `/j cavalo f3`). |
+| `/J` ou `/j` *(sem lance)* | Envia o comando **`J`** (**Pac-Man**) direto para a matriz de LED. |
+| `/!0` `/!1` `/!2` `/!3` | Aplica manualmente a skin de olhos (`!0` Rogerinho, `!1` Jarvis, `!2` Hype, `!3` Zoeira). |
 | `/#TEXTO` | Envia banner customizado (ASCII sem acentos, até 64 caracteres). |
 | `/ajuda` | Exibe o resumo dos comandos no terminal. |
 | `sair` | Encerra Stockfish, microfone, áudio, envia `I` e fecha a serial. |
@@ -139,6 +142,28 @@ ARDUINO_PORT=COM5
 - **Velocidade:** `"fala mais rápido"` (`+0.15`), `"fala mais devagar"` (`-0.15`), `"velocidade normal"` (`1.0`), `"velocidade 1,4"`.
 - **Escuta:** `"para de ouvir"`, `"rogerinho pausa"`, `"pausa o microfone"`, `"desativa escuta"`, `"muta o microfone"`.
 - **Xadrez:** `"vamos jogar xadrez"`, `"modo xadrez"`, `"ativa xadrez"`, `"abrir xadrez"`, `"sair do xadrez"`, `"fecha xadrez"`, `"desativa xadrez"`.
+
+### Comandos de voz da matriz de LED e brilho
+Com frases explícitas de ação visual (ex.: *"mostra"*, *"coloca"*, *"bota"*, *"põe"*, *"ativa"*, *"liga"*, *"quero ver"*), o comando vai direto para o Arduino sem gastar chamada do Gemini. Perguntas comuns (ex.: *"o que é Pac-Man?"*) continuam indo normalmente para a IA.
+
+| Efeito / Expressão | Exemplos falados | Comando Serial |
+| :--- | :--- | :---: |
+| **Pac-Man** | `"bota o pacman na tela"`, `"mostra pac man"` | `J` |
+| **Foguete / Música / Fantasma / Ampulheta** | `"mostra foguete"`, `"coloca musica"`, `"bota fantasma"`, `"mostra ampulheta"` | `6` / `7` / `8` / `9` |
+| **Xadrez na tela** | `"mostra xadrez na tela"`, `"bota xadrez"` *(sem conflitar com "vamos jogar xadrez")* | `0` |
+| **Matrix / Equalizador / Radar / Bateria** | `"ativa chuva matrix"`, `"coloca festa"`, `"liga o radar"`, `"mostra bateria"` | `G` / `P` / `O` / `B` |
+| **Fogo / Glitch / Coração / Óculos** | `"coloca fogo"`, `"ativa glitch"`, `"mostra coracao"`, `"bota oculos"` | `F` / `N` / `C` / `K` |
+| **Emoções** | `"feliz"`, `"bravo"`, `"surpreso"`, `"triste"`, `"rindo"`, `"piscadinha"`, `"desconfiado"`, `"duvida"`, `"estrelinhas"` | `H` / `A` / `U` / `E` / `R` / `W` / `D` / `Q` / `Y` |
+| **Dormir / Café / Check / Normal** | `"vai dormir"`, `"hora do cafe"`, `"mostra vitoria"`, `"volta ao normal"` | `Z` / `4` / `V` / `I` |
+| **Brilho** | `"aumenta o brilho"` (`+`), `"brilho no maximo"` (`+`×7), `"diminui o brilho"` (`-`), `"brilho no minimo"` (`-`×7) | `+` / `-` |
+
+### Skins de olhos por personalidade (troca automática)
+| Personalidade | Comando de skin |
+| :--- | :---: |
+| `rogerinho` *(padrão)* | `!0` |
+| `jarvis` | `!1` |
+| `hype` | `!2` |
+| `zoeira` | `!3` |
 
 ### Os 37 comandos da matriz de LED (`/` + caractere)
 | Grupo | Comandos |
