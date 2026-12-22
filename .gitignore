@@ -1,0 +1,15 @@
+.env
+.venv/
+venv/
+__pycache__/
+*.pyc
+*.pyo
+engine/
+*.exe
+*.zip
+prints/
+*.mp3
+*.wav
+.DS_Store
+Thumbs.db
+*.log
